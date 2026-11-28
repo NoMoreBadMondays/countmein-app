@@ -1,9 +1,19 @@
-
 import { app } from "@azure/functions";
 import { TableClient } from "@azure/data-tables";
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function jsonResponse(status, body) {
+  return {
+    status,
+    headers: {
+      "Cache-Control": "no-store",
+      "Content-Type": "application/json"
+    },
+    jsonBody: body
+  };
+}
 
 app.http("status", {
   methods: ["GET"],
@@ -12,23 +22,18 @@ app.http("status", {
 
   handler: async (request, context) => {
     try {
-      // Read the event ID using Azure Functions' query API.
       const eventId = request.query.get("event");
 
-      if (!eventId || !UUID_PATTERN.test(eventId)) {
-        return {
-          status: 400,
-          headers: {
-            "Cache-Control": "no-store"
-          },
-          jsonBody: {
-            status: "error",
-            message: "A valid event ID is required"
-          }
-        };
+      if (
+        !eventId ||
+        !UUID_PATTERN.test(eventId)
+      ) {
+        return jsonResponse(400, {
+          status: "error",
+          message: "A valid event ID is required"
+        });
       }
 
-      // Connect to Azure Table Storage.
       const connectionString =
         process.env.COUNTMEIN_STORAGE_CONNECTION;
 
@@ -38,17 +43,18 @@ app.http("status", {
         );
       }
 
-      const eventsTable = TableClient.fromConnectionString(
-        connectionString,
-        "Events"
-      );
+      const eventsTable =
+        TableClient.fromConnectionString(
+          connectionString,
+          "Events"
+        );
 
-      const checkinsTable = TableClient.fromConnectionString(
-        connectionString,
-        "CheckIns"
-      );
+      const checkinsTable =
+        TableClient.fromConnectionString(
+          connectionString,
+          "CheckIns"
+        );
 
-      // Find the event.
       let event;
 
       try {
@@ -58,83 +64,143 @@ app.http("status", {
         );
       } catch (error) {
         if (error.statusCode === 404) {
-          return {
-            status: 404,
-            headers: {
-              "Cache-Control": "no-store"
-            },
-            jsonBody: {
-              status: "error",
-              message: "Event not found"
-            }
-          };
+          return jsonResponse(404, {
+            status: "error",
+            message: "This event is no longer available"
+          });
         }
 
         throw error;
       }
 
-      // Read all check-ins belonging to this event.
-      let count = 0;
-      let latest = null;
+      // Check whether the retention period has expired.
+      const deleteAfter =
+        typeof event.deleteAfter === "string"
+          ? Date.parse(event.deleteAfter)
+          : null;
 
+      if (
+        deleteAfter !== null &&
+        Number.isFinite(deleteAfter) &&
+        Date.now() >= deleteAfter
+      ) {
+        return jsonResponse(410, {
+          status: "expired",
+          message: "This event has expired"
+        });
+      }
+
+      // Check whether the event has ended.
+      const eventEnd =
+        typeof event.eventEndsAt === "string"
+          ? Date.parse(event.eventEndsAt)
+          : null;
+
+      const eventHasEnded =
+        event.status !== "active" ||
+        (
+          eventEnd !== null &&
+          (
+            !Number.isFinite(eventEnd) ||
+            Date.now() >= eventEnd
+          )
+        );
+
+      // Retrieve all guest arrivals.
       const checkins = checkinsTable.listEntities({
         queryOptions: {
           filter: `PartitionKey eq '${eventId}'`
         }
       });
 
-      for await (const item of checkins) {
-        count++;
+      const arrivals = [];
 
-        if (
-          !latest ||
-          String(item.checkedInAt || "") >
-            String(latest.checkedInAt || "")
-        ) {
-          latest = item;
-        }
+      for await (const item of checkins) {
+        arrivals.push({
+          id: item.rowKey,
+          name: item.firstName || "Guest",
+          checkedInAt: String(
+            item.checkedInAt || ""
+          )
+        });
       }
 
-      // Return the data expected by Count Me In!
-      return {
-        status: 200,
-        headers: {
-          "Cache-Control": "no-store",
-          "Content-Type": "application/json"
-        },
-        jsonBody: {
-          app: "Count Me In!",
-          event: event.name,
-          status: event.status,
-          count: count,
-          latestGuest: latest
-            ? {
-                id: latest.rowKey,
-                name: latest.firstName || "Guest",
-                number: count
-              }
-            : null,
-          updatedAt: new Date().toISOString()
+      // Sort guests into arrival order.
+      arrivals.sort((a, b) => {
+        const timeOrder =
+          a.checkedInAt.localeCompare(
+            b.checkedInAt
+          );
+
+        if (timeOrder !== 0) {
+          return timeOrder;
         }
-      };
+
+        return a.id.localeCompare(b.id);
+      });
+
+      // Assign each guest their arrival number.
+      const guests = arrivals.map(
+        (guest, index) => ({
+          id: guest.id,
+          name: guest.name,
+          number: index + 1,
+          checkedInAt: guest.checkedInAt
+        })
+      );
+
+      const count = guests.length;
+
+      const latestGuest =
+        count > 0
+          ? guests[count - 1]
+          : null;
+
+      // Existing events default to no welcome delay.
+      const welcomeDelaySeconds =
+        Number.isInteger(
+          event.welcomeDelaySeconds
+        ) &&
+        event.welcomeDelaySeconds >= 0 &&
+        event.welcomeDelaySeconds <= 300
+          ? event.welcomeDelaySeconds
+          : 0;
+
+      // Recheck expiry before returning guest names.
+      if (
+        deleteAfter !== null &&
+        Number.isFinite(deleteAfter) &&
+        Date.now() >= deleteAfter
+      ) {
+        return jsonResponse(410, {
+          status: "expired",
+          message: "This event has expired"
+        });
+      }
+
+      return jsonResponse(200, {
+        app: "Count Me In!",
+        event: event.name,
+        status: event.status,
+        eventHasEnded,
+        count,
+        latestGuest,
+        guests,
+        welcomeDelaySeconds,
+        eventEndsAt: event.eventEndsAt || null,
+        deleteAfter: event.deleteAfter || null,
+        updatedAt: new Date().toISOString()
+      });
 
     } catch (error) {
       context.error(
-        "Unable to retrieve event status",
-        error
+        "Unable to retrieve event status"
       );
 
-      return {
-        status: 500,
-        headers: {
-          "Cache-Control": "no-store"
-        },
-        jsonBody: {
-          status: "error",
-          message: "Unable to retrieve check-ins"
-        }
-      };
+      return jsonResponse(500, {
+        status: "error",
+        message: "Unable to retrieve check-ins"
+      });
     }
   }
 });
-
