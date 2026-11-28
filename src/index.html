@@ -377,7 +377,9 @@ button, input, textarea { font: inherit; }
 }
 
 .field textarea,
-.field input[type="text"] {
+.field input[type="text"],
+.field input[type="datetime-local"],
+.field input[type="number"] {
   width: 100%;
   border: 1px solid #bdbdc3;
   border-radius: 10px;
@@ -673,6 +675,16 @@ button, input, textarea { font: inherit; }
         >
       </label>
 
+      <label class="field">
+        <span>Event end date and time (your local time)</span>
+        <input id="eventEnd" type="datetime-local" required>
+      </label>
+      <p class="settings-note">Check-ins close at this time. Event and guest data are scheduled for deletion 24 hours later.</p>
+      <label class="field">
+        <span>Welcome delay (seconds)</span>
+        <input id="welcomeDelay" type="number" min="0" max="300" step="1" value="0" required>
+      </label>
+      <p class="settings-note">Extra delay after the display detects a check-in. Leave at zero for the quickest welcome.</p>
       <button
         class="action-button apply"
         id="createEventButton"
@@ -950,6 +962,71 @@ let activeEventId =
 
 let eventUrls = null;
 let eventRequestSequence = 0;
+let seenGuests = new Set();
+let arrivalQueue = [];
+let arrivalTimer = null;
+let nextWelcomeAt = 0;
+let expiryAt = null;
+let terminalEvent = false;
+let eventEnded = false;
+
+function clearArrivals() {
+  clearTimeout(arrivalTimer);
+  arrivalTimer = null;
+  arrivalQueue = [];
+  nextWelcomeAt = 0;
+  clearTimeout(toastTimer);
+  $('toast').classList.remove('show');
+  $('toast').textContent = '';
+}
+
+function endDisplay(message) {
+  terminalEvent = true;
+  clearArrivals();
+  seenGuests.clear();
+  lastGuestId = null;
+  $('count').textContent = '—';
+  $('guestNumber').textContent = '—';
+  $('arrivalTag').textContent = 'EVENT UNAVAILABLE';
+  $('welcome').textContent = message;
+  $('arrivalSubtitle').textContent = 'Create a new event in settings.';
+  $('connectionStatus').textContent = message;
+  updateProgress(0);
+}
+
+function displayCount(count) {
+  $('count').textContent = String(count);
+  $('guestNumber').textContent = String(count);
+  updateProgress(count);
+}
+
+function processArrivals() {
+  if (terminalEvent || (expiryAt !== null && Date.now() >= expiryAt)) {
+    if (!terminalEvent) endDisplay('This event has expired');
+    return;
+  }
+  if (arrivalTimer !== null || !arrivalQueue.length) return;
+  const wait = Math.max(0, arrivalQueue[0].due - Date.now(), nextWelcomeAt - Date.now());
+  arrivalTimer = setTimeout(() => {
+    arrivalTimer = null;
+    if (terminalEvent || (expiryAt !== null && Date.now() >= expiryAt)) {
+      if (!terminalEvent) endDisplay('This event has expired');
+      return;
+    }
+    const guest = arrivalQueue.shift();
+    if (!guest) return;
+    displayCount(guest.number);
+    showGuestArrival(guest.name, guest.number);
+    animateArrival();
+    showToast(guest.name && guest.name.toLowerCase() !== 'guest'
+      ? '🎉 ' + guest.name + ' has checked in!'
+      : '🎉 A new guest has checked in!');
+    lastArrivalTime = Date.now();
+    currentFunMessage = -1;
+    nextWelcomeAt = Date.now() + 3000;
+    processArrivals();
+  }, wait);
+}
 
 const COLOR_SETTINGS = [
   ['settingPanelColor', 'panelColor', '--hero-bg'],
@@ -1110,7 +1187,10 @@ function showFunMessage(index) {
 }
 
 function updateWaitingMessage() {
-  if (lastCount === null) return;
+  if (expiryAt !== null && Date.now() >= expiryAt && !terminalEvent) {
+    endDisplay('This event has expired');
+  }
+  if (terminalEvent || eventEnded || arrivalQueue.length || arrivalTimer !== null || lastCount === null) return;
 
   const elapsed = Date.now() - lastArrivalTime;
 
@@ -1125,7 +1205,7 @@ function updateWaitingMessage() {
 }
 
 async function refreshCheckIns() {
-  if (requestInProgress) return;
+  if (requestInProgress || terminalEvent) return;
 
   if (!activeEventId || !EVENT_ID_PATTERN.test(activeEventId)) {
     $('connectionStatus').textContent =
@@ -1156,6 +1236,11 @@ async function refreshCheckIns() {
       }
     );
 
+    if (requestedSequence !== eventRequestSequence || requestedEventId !== activeEventId) return;
+    if (response.status === 404 || response.status === 410) {
+      endDisplay('This event is no longer available');
+      return;
+    }
     if (!response.ok) {
       throw new Error('API returned HTTP ' + response.status);
     }
@@ -1177,52 +1262,42 @@ async function refreshCheckIns() {
       throw new Error('Unexpected API response');
     }
 
+    if (terminalEvent) return;
     const newCount = data.count;
     const guestName = getGuestName(data);
     const guestId = getGuestId(data);
-
-    $('count').textContent = String(newCount);
-    $('guestNumber').textContent = String(newCount);
-
-    updateProgress(newCount);
-
-    if (lastCount === null) {
+    const expiry = Date.parse(data.deleteAfter);
+    expiryAt = Number.isFinite(expiry) ? expiry : null;
+    if (expiryAt !== null && Date.now() >= expiryAt) {
+      endDisplay('This event has expired');
+      return;
+    }
+    eventEnded = data.eventHasEnded === true;
+    const delay = Number.isInteger(data.welcomeDelaySeconds) && data.welcomeDelaySeconds >= 0 && data.welcomeDelaySeconds <= 300
+      ? data.welcomeDelaySeconds * 1000 : 0;
+    const guests = Array.isArray(data.guests) ? data.guests : (data.latestGuest ? [data.latestGuest] : []);
+    if (lastCount === null || newCount < lastCount) {
+      clearArrivals();
+      seenGuests = new Set(guests.map(g => String(g.id)));
+      displayCount(newCount);
+      showGuestArrival(guestName, newCount);
       lastArrivalTime = Date.now();
       currentFunMessage = -1;
-      showGuestArrival(guestName, newCount);
     } else {
-      const isNewArrival =
-        newCount > lastCount ||
-        (
-          guestId !== null &&
-          lastGuestId !== null &&
-          guestId !== lastGuestId
-        );
-
-      if (isNewArrival) {
-        lastArrivalTime = Date.now();
-        currentFunMessage = -1;
-
-        showGuestArrival(guestName, newCount);
-        animateArrival();
-
-        if (guestName && guestName.toLowerCase() !== 'guest') {
-          showToast('🎉 ' + guestName + ' has checked in!');
-        } else {
-          showToast('🎉 A new guest has checked in!');
-        }
-      } else if (newCount < lastCount) {
-        lastArrivalTime = Date.now();
-        currentFunMessage = -1;
-        showGuestArrival(guestName, newCount);
+      const due = Date.now() + delay;
+      for (const guest of guests) {
+        const id = String(guest.id);
+        if (seenGuests.has(id)) continue;
+        seenGuests.add(id);
+        arrivalQueue.push({name: typeof guest.name === 'string' ? guest.name : 'Guest', number: guest.number || newCount, due});
       }
+      processArrivals();
     }
-
     lastCount = newCount;
     lastGuestId = guestId;
-
-    $('connectionStatus').textContent =
-      'Live • Automatically updates every 5 seconds';
+    $('connectionStatus').textContent = eventEnded
+      ? 'Event ended • Check-ins closed'
+      : 'Live • Automatically updates every 5 seconds';
 
   } catch (error) {
     if (
@@ -1251,6 +1326,15 @@ async function refreshCheckIns() {
 function selectEvent(eventId) {
   activeEventId = eventId;
   eventRequestSequence++;
+  clearArrivals();
+  seenGuests.clear();
+  expiryAt = null;
+  terminalEvent = false;
+  eventEnded = false;
+  $('arrivalTag').textContent = '✨ JUST CHECKED IN';
+  $('welcome').textContent = 'Connecting to check-ins...';
+  $('arrivalSubtitle').textContent = 'Welcome to the event.';
+  updateProgress(0);
 
   lastCount = null;
   lastGuestId = null;
@@ -1349,6 +1433,19 @@ $('createEventButton').addEventListener('click', async () => {
     return;
   }
 
+  const endInput = $('eventEnd');
+  const end = new Date(endInput.value);
+  const delayInput = $('welcomeDelay');
+  const welcomeDelaySeconds = Number(delayInput.value);
+  if (!endInput.value || !Number.isFinite(end.getTime()) || end.getTime() <= Date.now()) {
+    $('eventFeedback').textContent = 'Please select a future event end date and time.';
+    return;
+  }
+  if (delayInput.value === '' || !Number.isInteger(welcomeDelaySeconds) || welcomeDelaySeconds < 0 || welcomeDelaySeconds > 300) {
+    $('eventFeedback').textContent = 'Please enter a welcome delay between 0 and 300 seconds.';
+    return;
+  }
+  const eventEndsAt = end.toISOString();
   $('createEventButton').disabled = true;
   $('eventFeedback').textContent = 'Creating your event...';
 
@@ -1356,7 +1453,7 @@ $('createEventButton').addEventListener('click', async () => {
     const response = await fetch('/api/events', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name })
+      body: JSON.stringify({ name, eventEndsAt, welcomeDelaySeconds })
     });
 
     if (
@@ -1389,7 +1486,10 @@ $('createEventButton').addEventListener('click', async () => {
     if (
       !EVENT_ID_PATTERN.test(result.eventId || '') ||
       !result.displayUrl ||
-      !result.checkinUrl
+      !result.checkinUrl ||
+      result.eventEndsAt !== eventEndsAt ||
+      result.welcomeDelaySeconds !== welcomeDelaySeconds ||
+      !result.deleteAfter
     ) {
       throw new Error(
         'The event API returned an unexpected response.'
@@ -1400,7 +1500,7 @@ $('createEventButton').addEventListener('click', async () => {
     selectEvent(result.eventId);
 
     $('eventFeedback').textContent =
-      'Event created! Your guest QR code and both links are below.';
+      'Event created! Your guest QR code and both links are below.\nCheck-ins close: ' + end.toLocaleString() + '\nData deletion scheduled from: ' + new Date(result.deleteAfter).toLocaleString();
 
     showToast('Event created!');
 
