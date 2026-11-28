@@ -1,10 +1,11 @@
-
 import { app } from "@azure/functions";
 import { TableClient } from "@azure/data-tables";
 import { randomBytes, randomUUID, createHash } from "node:crypto";
 
 const WEBSITE_URL =
   "https://ambitious-bay-07ef57e10.1.azurestaticapps.net";
+
+const RETENTION_MS = 24 * 60 * 60 * 1000;
 
 function hashToken(token) {
   return createHash("sha256")
@@ -30,7 +31,6 @@ app.http("createEvent", {
 
   handler: async (request, context) => {
     try {
-      // No Microsoft sign-in required.
 
       // Read the event details.
       let body;
@@ -57,6 +57,60 @@ app.http("createEvent", {
         });
       }
 
+      const now = Date.now();
+
+      // Validate the selected event end time.
+      // Temporarily allow the existing display to create
+      // events until the updated HTML is deployed.
+      let eventEndsAt = null;
+      let deleteAfter = null;
+
+      if (body?.eventEndsAt !== undefined) {
+
+        const suppliedEnd = body.eventEndsAt;
+
+        if (
+          typeof suppliedEnd !== "string" ||
+          !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(suppliedEnd)
+        ) {
+          return jsonResponse(400, {
+            error: "Please select a valid event end date and time"
+          });
+        }
+
+        const endTime = Date.parse(suppliedEnd);
+
+        if (
+          !Number.isFinite(endTime) ||
+          endTime <= now ||
+          endTime > 253402214399999 - RETENTION_MS
+        ) {
+          return jsonResponse(400, {
+            error: "The event end time must be a valid future date"
+          });
+        }
+
+        eventEndsAt =
+          new Date(endTime).toISOString();
+
+        deleteAfter =
+          new Date(endTime + RETENTION_MS).toISOString();
+      }
+
+      // Validate the optional welcome delay.
+      const welcomeDelaySeconds =
+        body?.welcomeDelaySeconds ?? 0;
+
+      if (
+        !Number.isInteger(welcomeDelaySeconds) ||
+        welcomeDelaySeconds < 0 ||
+        welcomeDelaySeconds > 300
+      ) {
+        return jsonResponse(400, {
+          error: "Welcome delay must be between 0 and 300 seconds"
+        });
+      }
+
       // Connect to Azure Table Storage.
       const connectionString =
         process.env.COUNTMEIN_STORAGE_CONNECTION;
@@ -67,28 +121,37 @@ app.http("createEvent", {
         );
       }
 
-      const eventsTable = TableClient.fromConnectionString(
-        connectionString,
-        "Events"
-      );
+      const eventsTable =
+        TableClient.fromConnectionString(
+          connectionString,
+          "Events"
+        );
 
       // Create a unique event.
       const eventId = randomUUID();
 
       // Generate a private organiser token.
-      // Keep this for future event management features.
       const organiserToken = randomBytes(32)
         .toString("hex");
 
-      await eventsTable.createEntity({
+      const eventEntity = {
         partitionKey: "event",
         rowKey: eventId,
         name: eventName,
         ownerId: "anonymous",
         organiserTokenHash: hashToken(organiserToken),
-        createdAt: new Date().toISOString(),
-        status: "active"
-      });
+        createdAt: new Date(now).toISOString(),
+        status: "active",
+        welcomeDelaySeconds
+      };
+
+      // Store the retention dates when supplied.
+      if (eventEndsAt && deleteAfter) {
+        eventEntity.eventEndsAt = eventEndsAt;
+        eventEntity.deleteAfter = deleteAfter;
+      }
+
+      await eventsTable.createEntity(eventEntity);
 
       // Generate the event URLs.
       const displayUrl =
@@ -103,7 +166,10 @@ app.http("createEvent", {
         name: eventName,
         displayUrl,
         checkinUrl,
-        organiserToken
+        organiserToken,
+        eventEndsAt,
+        deleteAfter,
+        welcomeDelaySeconds
       });
 
     } catch (error) {
@@ -115,4 +181,3 @@ app.http("createEvent", {
     }
   }
 });
-
