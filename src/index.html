@@ -909,6 +909,7 @@ button, input, textarea { font: inherit; }
   </section>
 </div>
 
+<script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 
 <script>
@@ -982,6 +983,47 @@ let nextWelcomeAt = 0;
 let expiryAt = null;
 let terminalEvent = false;
 let eventEnded = false;
+let officeSettings = null;
+let saveChain = Promise.resolve();
+const OFFICE_KEY = 'countmein.display.v1';
+
+function saveDisplayState() {
+  if (!officeSettings) return Promise.resolve(true);
+  const snapshot = { eventId: activeEventId, settings: { ...currentSettings } };
+  saveChain = saveChain.then(() => new Promise(resolve => {
+    try {
+      officeSettings.set(OFFICE_KEY, snapshot);
+      officeSettings.saveAsync(result => {
+        const ok = result.status === Office.AsyncResultStatus.Succeeded;
+        if (!ok) console.warn('Count Me In: PowerPoint settings could not be saved');
+        resolve(ok);
+      });
+    } catch (_) { resolve(false); }
+  }));
+  return saveChain;
+}
+
+function restoreDisplayState() {
+  if (!officeSettings) return;
+  const saved = officeSettings.get(OFFICE_KEY);
+  if (!saved || typeof saved !== 'object') return;
+  const settings = { ...DEFAULTS };
+  for (const key of ['title', 'description']) {
+    const value = saved.settings?.[key];
+    if (typeof value === 'string' && value.trim()) settings[key] = value.slice(0, key === 'title' ? 160 : 450);
+  }
+  for (const [, key] of COLOR_SETTINGS) {
+    if (/^#[0-9a-f]{6}$/i.test(saved.settings?.[key] || '')) settings[key] = saved.settings[key];
+  }
+  applySettings(settings);
+  if (!activeEventId && EVENT_ID_PATTERN.test(saved.eventId || '')) activeEventId = saved.eventId;
+}
+
+function restoreGuestLink() {
+  if (!EVENT_ID_PATTERN.test(activeEventId || '')) return;
+  renderEventLinks({ checkinUrl: new URL('/checkin?event=' + encodeURIComponent(activeEventId), window.location.origin).href });
+}
+
 
 function clearArrivals() {
   clearTimeout(arrivalTimer);
@@ -995,6 +1037,10 @@ function clearArrivals() {
 
 function endDisplay(message) {
   terminalEvent = true;
+  eventUrls = null;
+  $('eventLinks').hidden = true;
+  $('checkinLink').textContent = '';
+  $('qrCode').replaceChildren();
   clearArrivals();
   seenGuests.clear();
   lastGuestId = null;
@@ -1105,7 +1151,7 @@ document.addEventListener('keydown', event => {
   }
 });
 
-$('settingsForm').addEventListener('submit', event => {
+$('settingsForm').addEventListener('submit', async event => {
   event.preventDefault();
 
   const title = $('settingTitle').value.trim();
@@ -1121,12 +1167,14 @@ $('settingsForm').addEventListener('submit', event => {
 
   applySettings(settings);
   closeSettings();
-  showToast('Display settings updated!');
+  const saved = await saveDisplayState();
+  showToast(saved ? 'Display settings updated!' : 'Settings applied, but PowerPoint could not save them.');
 });
 
-$('settingsReset').addEventListener('click', () => {
+$('settingsReset').addEventListener('click', async () => {
   applySettings(DEFAULTS);
   populateSettingsForm();
+  if (!(await saveDisplayState())) showToast('PowerPoint could not save the reset settings.');
 });
 
 function getGuestName(data) {
@@ -1286,6 +1334,7 @@ async function refreshCheckIns() {
       return;
     }
     eventEnded = data.eventHasEnded === true;
+    if (!eventUrls) restoreGuestLink();
     const delay = Number.isInteger(data.welcomeDelaySeconds) && data.welcomeDelaySeconds >= 0 && data.welcomeDelaySeconds <= 300
       ? data.welcomeDelaySeconds * 1000 : 0;
     const guests = Array.isArray(data.guests) ? data.guests : (data.latestGuest ? [data.latestGuest] : []);
@@ -1354,11 +1403,9 @@ function selectEvent(eventId) {
   lastArrivalTime = Date.now();
   currentFunMessage = -1;
 
-  history.replaceState(
-    null,
-    '',
-    '/?event=' + encodeURIComponent(eventId)
-  );
+  try {
+    history.replaceState(null, '', '/?event=' + encodeURIComponent(eventId));
+  } catch (_) { /* Office may restrict history changes. */ }
 
   $('count').textContent = '—';
   $('guestNumber').textContent = '—';
@@ -1509,7 +1556,9 @@ $('createEventButton').addEventListener('click', async () => {
     $('eventFeedback').textContent =
       'Event created! Your guest check-in link and QR code are below.\nCheck-ins close: ' + end.toLocaleString() + '\nData deletion scheduled from: ' + new Date(result.deleteAfter).toLocaleString();
 
-    showToast('Event created!');
+    const saved = await saveDisplayState();
+    if (!saved) $('eventFeedback').textContent += '\nPowerPoint could not save this event to the presentation.';
+    showToast(saved ? 'Event created!' : 'Event created, but PowerPoint could not save it.');
 
   } catch (error) {
     $('eventFeedback').textContent =
@@ -1520,11 +1569,30 @@ $('createEventButton').addEventListener('click', async () => {
   }
 });
 
-applySettings(DEFAULTS);
-refreshCheckIns();
-
-setInterval(refreshCheckIns, REFRESH_INTERVAL);
-setInterval(updateWaitingMessage, 1000);
+async function initialise() {
+  applySettings(DEFAULTS);
+  $('createEventButton').disabled = true;
+  try {
+    if (window.Office && typeof Office.onReady === 'function') {
+      const info = await Promise.race([
+        Office.onReady(),
+        new Promise(resolve => setTimeout(() => resolve(null), 10000))
+      ]);
+      if (info && info.host === Office.HostType.PowerPoint) {
+        officeSettings = Office.context.document.settings;
+        restoreDisplayState();
+      }
+    }
+  } catch (_) {
+    console.warn('Count Me In: PowerPoint settings unavailable');
+  } finally {
+    $('createEventButton').disabled = false;
+    refreshCheckIns();
+    setInterval(refreshCheckIns, REFRESH_INTERVAL);
+    setInterval(updateWaitingMessage, 1000);
+  }
+}
+initialise();
 
 </script>
 
