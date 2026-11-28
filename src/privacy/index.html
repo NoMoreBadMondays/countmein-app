@@ -101,7 +101,7 @@
 
   <main>
     <h1>Privacy Policy</h1>
-    <p class="updated">Last updated: 20 November 2026</p>
+    <p class="updated">Last updated: 28 November 2026</p>
 
     <p>
       Count Me In! is an interactive event welcome and
@@ -118,16 +118,26 @@
     <p>
       When an organiser creates an event, Count Me In!
       stores information needed to operate that event,
-      such as its name, settings and unique event identifier.
+      including its name, unique event identifier,
+      creation time, event end date and time,
+      scheduled deletion time and welcome delay setting,
+      where applicable.
     </p>
     <p>
-      When a guest checks in, Count Me In! collects the
-      name they choose to enter and associates it with
-      the relevant event.
+      When a guest checks in, Count Me In! collects
+      the first name they choose to enter, together
+      with a unique check-in identifier and the time
+      of their check-in, and associates this information
+      with the relevant event.
     </p>
     <p>
       Guests do not need to create an account or provide
       an email address or telephone number to check in.
+    </p>
+    <p>
+      Guests should enter only the first name they wish
+      to have displayed and should not enter sensitive
+      or confidential personal information.
     </p>
 
     <h2>2. How We Use Information</h2>
@@ -135,7 +145,10 @@
     <ul>
       <li>Display personalised welcome messages.</li>
       <li>Update live attendance counters.</li>
-      <li>Enable organisers to manage their event welcome experience.</li>
+      <li>Display individual guest arrivals.</li>
+      <li>Enable organisers to personalise their event welcome experience.</li>
+      <li>Automatically close check-ins at the selected event end time.</li>
+      <li>Manage scheduled data retention and deletion.</li>
       <li>Maintain the functionality and security of the service.</li>
     </ul>
     <p>
@@ -157,9 +170,46 @@
 
     <h2>4. Data Retention and Deletion</h2>
     <p>
-      Event information and guest check-in records are
-      currently retained until they are removed by
-      the service operator.
+      When creating an event using the current
+      Count Me In! interface, the organiser selects
+      an event end date and time.
+    </p>
+    <p>
+      Guest check-ins automatically close at the
+      selected event end time.
+    </p>
+    <p>
+      Event information and associated guest check-in
+      records are scheduled for automatic deletion
+      24 hours after the selected event end time.
+    </p>
+    <p>
+      An automated background process is configured
+      to check for expired events approximately every
+      15 minutes. This process is designed to operate
+      independently of PowerPoint and does not require
+      the organiser to keep the application open.
+    </p>
+    <p>
+      Actual deletion may occur after the scheduled
+      deletion time due to processing delays,
+      maintenance, service interruptions or technical
+      failures. We do not guarantee deletion at an
+      exact time.
+    </p>
+    <p>
+      Events created without an automatic deletion
+      date, including events created before this
+      feature was introduced, are not covered by
+      the automatic deletion schedule and may remain
+      stored until removed by the service operator.
+    </p>
+    <p>
+      The automatic deletion process applies to
+      event and guest check-in records held in the
+      application's operational storage. Technical
+      service logs may be subject to separate
+      retention arrangements.
     </p>
     <p>
       If you are an event organiser or attendee and
@@ -183,9 +233,27 @@
       operate Count Me In!.
     </p>
     <p>
+      GitHub Actions is used to trigger the scheduled
+      cleanup process. The workflow is designed not
+      to receive or log guest names.
+    </p>
+    <p>
       Guest names entered during check-in may appear
       on the event's welcome display and therefore be
       visible to people attending the event.
+    </p>
+    <p>
+      Event links do not currently require users to
+      sign in. People who obtain an event link may
+      be able to access the associated event
+      information and guest names before the event's
+      scheduled deletion time.
+    </p>
+    <p>
+      Organisers should share event links only with
+      their intended audience and ensure guests
+      understand that their chosen first name may
+      be displayed publicly at the event.
     </p>
 
     <h2>6. Your Privacy Rights</h2>
@@ -194,6 +262,19 @@
       to access, correct or request deletion of personal
       information, and to object to or restrict certain
       processing.
+    </p>
+    <p>
+      You may also have the right to data portability
+      and to lodge a complaint with your relevant
+      data protection supervisory authority.
+    </p>
+    <p>
+      In the United Kingdom, the supervisory authority
+      is the Information Commissioner's Office (ICO).
+      Further information is available at
+      <a href="https://ico.org.uk/">
+        ico.org.uk
+      </a>.
     </p>
     <p>
       To make a privacy request, email
@@ -206,8 +287,14 @@
     <p>
       We take reasonable technical and organisational
       measures to protect information processed by
-      Count Me In!. However, no online service can
-      guarantee absolute security.
+      Count Me In!. These include unique event
+      identifiers and protected access to the
+      automated data deletion function.
+    </p>
+    <p>
+      However, no online service can guarantee
+      absolute security. Organisers should take
+      appropriate care when sharing event links.
     </p>
 
     <h2>8. Changes to This Policy</h2>
@@ -235,3 +322,4 @@
 
 </body>
 </html>
+
