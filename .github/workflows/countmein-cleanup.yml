@@ -1,0 +1,42 @@
+
+name: Count Me In - Automatic Data Cleanup
+
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: countmein-cleanup
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Delete expired event data
+        env:
+          CLEANUP_TOKEN: ${{ secrets.COUNTMEIN_CLEANUP_TOKEN }}
+
+        run: |
+          if [ -z "$CLEANUP_TOKEN" ]; then
+            echo "Cleanup secret is missing."
+            exit 1
+          fi
+
+          echo "Starting Count Me In automatic cleanup..."
+
+          curl --fail-with-body \
+            --silent \
+            --show-error \
+            --max-time 120 \
+            --request POST \
+            --header "x-cleanup-token: $CLEANUP_TOKEN" \
+            "https://ambitious-bay-07ef57e10.1.azurestaticapps.net/api/cleanup"
+
+          echo ""
+          echo "Cleanup completed successfully."
