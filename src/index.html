@@ -718,6 +718,11 @@ button, input, textarea { font: inherit; }
         role="status"
       ></p>
 
+      <details style="margin-top:14px">
+        <summary>Reconnect to an existing event</summary>
+        <label class="field"><span>Guest check-in link</span><input id="reconnectLink" type="text" placeholder="Paste your saved guest link"></label>
+        <button class="action-button reset" id="reconnectButton" type="button">Reconnect</button>
+      </details>
       <div id="eventLinks" hidden>
 
         <h4>Guest check-in link</h4>
@@ -984,11 +989,14 @@ let expiryAt = null;
 let terminalEvent = false;
 let eventEnded = false;
 let officeSettings = null;
+let officeReady = false;
+let creatingEvent = false;
+let resetting = false;
 let saveChain = Promise.resolve();
 const OFFICE_KEY = 'countmein.display.v1';
 
 function saveDisplayState() {
-  if (!officeSettings) return Promise.resolve(true);
+  if (!officeSettings) return Promise.resolve(false);
   const snapshot = { eventId: activeEventId, settings: { ...currentSettings } };
   saveChain = saveChain.then(() => new Promise(resolve => {
     try {
@@ -1016,7 +1024,7 @@ function restoreDisplayState() {
     if (/^#[0-9a-f]{6}$/i.test(saved.settings?.[key] || '')) settings[key] = saved.settings[key];
   }
   applySettings(settings);
-  if (!activeEventId && EVENT_ID_PATTERN.test(saved.eventId || '')) activeEventId = saved.eventId;
+  activeEventId = EVENT_ID_PATTERN.test(saved.eventId || '') ? saved.eventId : null;
 }
 
 function restoreGuestLink() {
@@ -1153,6 +1161,7 @@ document.addEventListener('keydown', event => {
 
 $('settingsForm').addEventListener('submit', async event => {
   event.preventDefault();
+  if (!officeReady || resetting || creatingEvent) return;
 
   const title = $('settingTitle').value.trim();
   const description = $('settingDescription').value.trim();
@@ -1172,9 +1181,44 @@ $('settingsForm').addEventListener('submit', async event => {
 });
 
 $('settingsReset').addEventListener('click', async () => {
+  if (!officeReady || creatingEvent || resetting) return;
+  resetting = true;
+  $('settingsReset').disabled = true;
+  $('createEventButton').disabled = true;
+  eventRequestSequence++;
+  activeEventId = null;
+  eventUrls = null;
+  clearArrivals();
+  seenGuests.clear();
+  lastCount = null;
+  lastGuestId = null;
+  lastArrivalTime = Date.now();
+  currentFunMessage = -1;
+  expiryAt = null;
+  terminalEvent = false;
+  eventEnded = false;
+  $('eventLinks').hidden = true;
+  $('checkinLink').textContent = '';
+  $('qrCode').replaceChildren();
+  $('downloadQR').disabled = true;
+  $('eventName').value = '';
+  $('reconnectLink').value = '';
+  $('eventEnd').value = '';
+  $('welcomeDelay').value = '0';
+  $('arrival').classList.remove('pop');
+  $('arrivalTag').textContent = '✨ JUST CHECKED IN';
+  $('arrivalSubtitle').textContent = 'Welcome to the event.';
+  $('welcome').textContent = 'Waiting for an event...';
+  $('connectionStatus').textContent = 'Create an event in settings to start live check-ins.';
+  displayCount(0);
   applySettings(DEFAULTS);
   populateSettingsForm();
-  if (!(await saveDisplayState())) showToast('PowerPoint could not save the reset settings.');
+  try { history.replaceState(null, '', '/'); } catch (_) {}
+  const saved = await saveDisplayState();
+  $('eventFeedback').textContent = saved ? 'Reset complete. Save your presentation.' : 'Reset on this screen only. PowerPoint could not save the reset.';
+  resetting = false;
+  $('settingsReset').disabled = false;
+  $('createEventButton').disabled = false;
 });
 
 function getGuestName(data) {
@@ -1479,6 +1523,7 @@ $('downloadQR').addEventListener('click', () => {
 });
 
 $('createEventButton').addEventListener('click', async () => {
+  if (!officeReady || creatingEvent || resetting) return;
   const name = $('eventName').value.trim();
 
   if (!name || name.length > 100) {
@@ -1500,6 +1545,8 @@ $('createEventButton').addEventListener('click', async () => {
     return;
   }
   const eventEndsAt = end.toISOString();
+  creatingEvent = true;
+  $('settingsReset').disabled = true;
   $('createEventButton').disabled = true;
   $('eventFeedback').textContent = 'Creating your event...';
 
@@ -1557,7 +1604,7 @@ $('createEventButton').addEventListener('click', async () => {
       'Event created! Your guest check-in link and QR code are below.\nCheck-ins close: ' + end.toLocaleString() + '\nData deletion scheduled from: ' + new Date(result.deleteAfter).toLocaleString();
 
     const saved = await saveDisplayState();
-    if (!saved) $('eventFeedback').textContent += '\nPowerPoint could not save this event to the presentation.';
+    $('eventFeedback').textContent += saved ? '\nSave your PowerPoint presentation before starting Slide Show.' : '\nPowerPoint could not save this event to the presentation. Keep your guest link.';
     showToast(saved ? 'Event created!' : 'Event created, but PowerPoint could not save it.');
 
   } catch (error) {
@@ -1565,33 +1612,58 @@ $('createEventButton').addEventListener('click', async () => {
       'Could not create event: ' + error.message;
 
   } finally {
+    creatingEvent = false;
+    $('settingsReset').disabled = false;
     $('createEventButton').disabled = false;
   }
+});
+
+$('reconnectButton').addEventListener('click', async () => {
+  if (!officeReady || creatingEvent || resetting) return;
+  try {
+    const url = new URL($('reconnectLink').value.trim());
+    const id = url.searchParams.get('event');
+    if (url.origin !== window.location.origin || !/^\/checkin\/?$/.test(url.pathname) || !EVENT_ID_PATTERN.test(id || '')) throw new Error('Paste a valid Count Me In! guest link.');
+    eventUrls = null;
+    $('eventLinks').hidden = true;
+    $('checkinLink').textContent = '';
+    $('qrCode').replaceChildren();
+    selectEvent(id);
+    const saved = await saveDisplayState();
+    $('eventFeedback').textContent = saved ? 'Reconnecting. Save your presentation.' : 'Reconnecting on this screen. PowerPoint could not save the event.';
+  } catch (error) { $('eventFeedback').textContent = error.message; }
 });
 
 async function initialise() {
   applySettings(DEFAULTS);
   $('createEventButton').disabled = true;
+  $('settingsReset').disabled = true;
   try {
     if (window.Office && typeof Office.onReady === 'function') {
       const info = await Promise.race([
         Office.onReady(),
-        new Promise(resolve => setTimeout(() => resolve(null), 10000))
+        new Promise(resolve => setTimeout(() => resolve(null), 20000))
       ]);
       if (info && info.host === Office.HostType.PowerPoint) {
-        officeSettings = Office.context.document.settings;
+        officeSettings = Office.context.document.settings || null;
         restoreDisplayState();
       }
     }
   } catch (_) {
     console.warn('Count Me In: PowerPoint settings unavailable');
   } finally {
+    officeReady = true;
     $('createEventButton').disabled = false;
+    $('settingsReset').disabled = false;
+    if (!officeSettings && window.parent !== window) {
+      $('eventFeedback').textContent = 'PowerPoint document settings are unavailable. Event changes may not survive Slide Show.';
+    }
     refreshCheckIns();
     setInterval(refreshCheckIns, REFRESH_INTERVAL);
     setInterval(updateWaitingMessage, 1000);
   }
 }
+
 initialise();
 
 </script>
