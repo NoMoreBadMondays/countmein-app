@@ -106,6 +106,16 @@ app.http("status", {
           )
         );
 
+      // Guest page needs event metadata only, not the guest list.
+      if (request.query.get("view") === "guest") {
+        return jsonResponse(200, {
+          event: event.name,
+          eventHasEnded,
+          eventEndsAt: event.eventEndsAt || null,
+          deleteAfter: event.deleteAfter || null
+        });
+      }
+
       // Retrieve all guest arrivals.
       const checkins = checkinsTable.listEntities({
         queryOptions: {
