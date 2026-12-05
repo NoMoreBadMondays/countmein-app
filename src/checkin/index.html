@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -61,7 +60,7 @@
       border: 0;
       border-radius: 10px;
       background: #ff6b00;
-      color: #fff;
+      color: #101016;
       font-size: 18px;
       font-weight: bold;
       cursor: pointer;
@@ -75,19 +74,33 @@
     #message {
       margin-top: 20px;
     }
+    [hidden] { display: none !important; }
+    body { background: #f7f7f8; color: #101016; padding-bottom: 70px; }
+    .card { background: white; box-shadow: 0 12px 40px #10101615; }
+    p { color: #55555f; }
+    input { border: 1px solid #bdbdc3; }
+    .brand { font-size: 14px; color: #a84400; margin: 8px 0 28px; }
+    #eventTitle { margin: 0; overflow-wrap: anywhere; }
+    h2 { font-size: 24px; }
+    .explanation { font-size: 13px; margin-top: 24px; }
+    a { color: #a84400; }
+    footer { position: fixed; bottom: 0; right: 0; padding: 12px 20px; background: #f7f7f8; font-size: 12px; text-align: right; }
+    button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid #a84400; outline-offset: 3px; }
   </style>
 </head>
 
 <body>
   <main class="card">
-    <div class="brand">COUNT ME IN!</div>
+    <h1 id="eventTitle">Loading your event...</h1>
+    <div class="brand">Count Me In!</div>
 
-    <h1>Welcome!</h1>
+    <h2>Welcome! 👋</h2>
     <p>Enter your first name to check in.</p>
 
-    <form id="checkinForm">
+    <form id="checkinForm" hidden>
       <input
         id="firstName"
+        aria-label="Your first name"
         type="text"
         placeholder="Your first name"
         maxlength="60"
@@ -100,8 +113,10 @@
       </button>
     </form>
 
-    <p id="message" role="status"></p>
+    <p id="message" role="status">Finding your event...</p>
+    <p class="explanation"><strong>A little welcome. A big moment of belonging.</strong><br><br>This is a friendly, fun way to welcome you to the event. Your first name will appear on the live welcome screen. No account, email address or password is needed. Your first name is stored temporarily to make your welcome possible. For events with an end time, check-in data is scheduled for deletion 24 hours after the event ends. <a href="/privacy/" target="_blank" rel="noopener noreferrer">Privacy Policy</a></p>
   </main>
+  <footer>Created by <a href="https://www.linkedin.com/in/mattjamesd" target="_blank" rel="noopener noreferrer">Matthew James Davis</a></footer>
 
   <script>
     const params = new URLSearchParams(
@@ -114,10 +129,37 @@
     const button = document.getElementById("submitButton");
     const message = document.getElementById("message");
 
-    if (!eventId) {
-      form.hidden = true;
-      message.textContent = "No event was specified.";
+    async function loadEvent() {
+      const title = document.getElementById("eventTitle");
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(eventId || "")) {
+        title.textContent = "Event unavailable";
+        message.textContent = "Please scan a valid event QR code.";
+        return;
+      }
+      try {
+        const response = await fetch("/api/status?view=guest&event=" + encodeURIComponent(eventId), {cache: "no-store"});
+        if (response.status === 404 || response.status === 410) {
+          title.textContent = "Event unavailable";
+          message.textContent = "This event is no longer available.";
+          return;
+        }
+        if (!response.ok) throw new Error("Event lookup failed");
+        const data = await response.json();
+        if (typeof data.event !== "string" || !data.event.trim()) throw new Error("Missing event name");
+        title.textContent = data.event;
+        document.title = data.event + " | Count Me In!";
+        if (data.eventHasEnded) {
+          message.textContent = "Check-ins for this event have closed.";
+          return;
+        }
+        form.hidden = false;
+        message.textContent = "";
+      } catch (_) {
+        title.textContent = "Unable to load event";
+        message.textContent = "Please refresh this page to try again.";
+      }
     }
+    loadEvent();
 
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
