@@ -1,3 +1,4 @@
+
 import { app } from "@azure/functions";
 import { TableClient } from "@azure/data-tables";
 import {
@@ -83,7 +84,7 @@ app.http("activation", {
         });
       }
 
-      // Keep this initial implementation in test mode.
+      // Keep activation restricted to Stripe test mode.
       if (!secretKey.startsWith("sk_test_")) {
         return jsonResponse(503, {
           error: "Live activation is not enabled."
@@ -125,6 +126,8 @@ app.http("activation", {
         });
       }
 
+      // Verify that this is a completed checkout
+      // for the correct Count Me In! payment link.
       if (
         session.livemode !== false ||
         session.mode !== "payment" ||
@@ -132,25 +135,55 @@ app.http("activation", {
         session.status !== "complete" ||
         session.currency !== "gbp"
       ) {
+        context.warn(
+          "Checkout eligibility verification failed."
+        );
+
         return jsonResponse(403, {
           error: "This checkout is not eligible for activation."
         });
       }
 
+      // Standard £4.99 paid checkout.
       const paid =
         session.payment_status === "paid" &&
         session.amount_total === 499;
 
+      // Fully discounted £0.00 checkout.
+      // Accept either eligible payment status,
+      // but require a verified full discount.
       const complimentary =
-        session.payment_status === "no_payment_required" &&
-        session.amount_total === 0;
+        (
+          session.payment_status === "paid" ||
+          session.payment_status === "no_payment_required"
+        ) &&
+        session.amount_total === 0 &&
+        session.amount_subtotal === 499 &&
+        session.total_details?.amount_discount === 499;
 
       if (!paid && !complimentary) {
+
+        // Safe diagnostic information for Azure logs.
+        // No customer details or activation codes.
+        context.warn(
+          "Payment verification rejected:",
+          JSON.stringify({
+            paymentStatus: session.payment_status,
+            checkoutStatus: session.status,
+            amountTotal: session.amount_total,
+            amountSubtotal: session.amount_subtotal,
+            amountDiscount:
+              session.total_details?.amount_discount,
+            currency: session.currency
+          })
+        );
+
         return jsonResponse(403, {
           error: "Payment has not been confirmed."
         });
       }
 
+      // Verify the exact product and quantity.
       const items = await stripeGet(
         "checkout/sessions/" +
           encodeURIComponent(sessionId) +
@@ -166,6 +199,10 @@ app.http("activation", {
         items.data[0].price?.id !== expectedPrice ||
         items.data[0].quantity !== 1
       ) {
+        context.warn(
+          "Purchased product verification failed."
+        );
+
         return jsonResponse(403, {
           error: "The purchased product could not be verified."
         });
@@ -192,6 +229,8 @@ app.http("activation", {
         }
       }
 
+      // Return the original code if this checkout
+      // has already generated one.
       if (existing) {
         return jsonResponse(200, {
           success: true,
@@ -225,8 +264,8 @@ app.http("activation", {
           throw error;
         }
 
-        // A simultaneous request may already
-        // have generated the activation code.
+        // Prevent duplicate activation codes
+        // from simultaneous requests.
         const saved = await table.getEntity(
           partitionKey,
           rowKey
