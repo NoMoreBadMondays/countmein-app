@@ -5,8 +5,8 @@
   xsi:type="ContentApp">
 
   <Id>8e4b2d5a-9f67-4a21-9c3e-5d8f0b7a6c12</Id>
-  <Version>1.0.0.0</Version>
-  <ProviderName>Count Me In!</ProviderName>
+  <Version>1.0.0.1</Version>
+  <ProviderName>Matt James Davis</ProviderName>
   <DefaultLocale>en-GB</DefaultLocale>
 
   <DisplayName DefaultValue="Count Me In!" />
