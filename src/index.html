@@ -532,6 +532,13 @@ button, input, textarea { font: inherit; }
   outline: 2px solid #ff6b00;
   outline-offset: 4px;
 }
+
+.activation-panel { background:#141414; color:#fff; border:1px solid #ff6b00; border-radius:12px; padding:16px; margin:12px 0; }
+.activation-panel h4 { color:#ff6b00; font-size:22px; margin:0 0 8px; }
+.activation-panel p { font-size:13px; line-height:1.5; margin:8px 0; }
+.activation-panel a { display:block; text-align:center; background:#ff6b00; color:#141414; font-weight:700; padding:12px; border-radius:8px; text-decoration:none; margin:12px 0; }
+.activation-panel input { width:100%; box-sizing:border-box; color:#141414; background:#fff; }
+.activation-panel .test-label { color:#ffbe89; font-weight:700; }
 </style>
 </head>
 
@@ -704,12 +711,24 @@ button, input, textarea { font: inherit; }
         <input id="welcomeDelay" type="number" min="0" max="300" step="1" value="0" required>
       </label>
       <p class="settings-note">Extra delay after the display detects a check-in. Leave at zero for the quickest welcome.</p>
+      <section class="activation-panel" aria-label="Event activation">
+        <p class="test-label">TEST MODE · No real payment</p>
+        <h4>Count Me In! | £4.99</h4>
+        <p>One payment. One event. All features. No subscription or account required.</p>
+        <p>Personalised welcomes, QR check-ins, live guest counter and full colour and message customisation.</p>
+        <a href="https://buy.stripe.com/test_5kQ5kF8bU98e2oF2hjffy00" target="_blank" rel="noopener noreferrer">Purchase my event (test)</a>
+        <label class="field"><span>Already have an activation code?</span>
+          <input id="activationCode" type="text" maxlength="28" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="CMI-XXXX-XXXX-XXXX-XXXX-XXXX">
+        </label>
+        <p>Enter your code and select Activate my event below. Your code is used only when the event is created.</p>
+        <p>Secure payments powered by Stripe. During testing, leave the code blank to use the existing event creation flow.</p>
+      </section>
       <button
         class="action-button apply"
         id="createEventButton"
         type="button"
       >
-        Create Event
+        Activate my event / Create test event
       </button>
 
       <p
@@ -1202,6 +1221,7 @@ $('settingsReset').addEventListener('click', async () => {
   $('qrCode').replaceChildren();
   $('downloadQR').disabled = true;
   $('eventName').value = '';
+  $('activationCode').value = '';
   $('reconnectLink').value = '';
   $('eventEnd').value = '';
   $('welcomeDelay').value = '0';
@@ -1544,6 +1564,11 @@ $('createEventButton').addEventListener('click', async () => {
     $('eventFeedback').textContent = 'Please enter a welcome delay between 0 and 300 seconds.';
     return;
   }
+  const activationCode = $('activationCode').value.trim().toUpperCase();
+  if (activationCode && !/^CMI-(?:[A-HJ-NP-Z2-9]{4}-){4}[A-HJ-NP-Z2-9]{4}$/.test(activationCode)) {
+    $('eventFeedback').textContent = 'Please enter a valid activation code.';
+    return;
+  }
   const eventEndsAt = end.toISOString();
   creatingEvent = true;
   $('settingsReset').disabled = true;
@@ -1554,13 +1579,12 @@ $('createEventButton').addEventListener('click', async () => {
     const response = await fetch('/api/events', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, eventEndsAt, welcomeDelaySeconds })
+      body: JSON.stringify({ name, eventEndsAt, welcomeDelaySeconds, activationCode })
     });
 
     if (
       response.redirected ||
-      response.status === 401 ||
-      response.status === 403
+      response.status === 401
     ) {
       throw new Error(
         'Event creation is blocked by server permissions.'
@@ -1597,6 +1621,10 @@ $('createEventButton').addEventListener('click', async () => {
       );
     }
 
+    if (activationCode && result.activationRedeemed !== true) {
+      throw new Error('The server did not confirm activation. Contact support before trying again.');
+    }
+    $('activationCode').value = '';
     renderEventLinks(result);
     selectEvent(result.eventId);
 
