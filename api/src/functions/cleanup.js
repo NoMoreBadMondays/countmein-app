@@ -1,4 +1,3 @@
-
 import { app } from "@azure/functions";
 import { TableClient } from "@azure/data-tables";
 import { timingSafeEqual } from "node:crypto";
@@ -48,6 +47,7 @@ app.http("cleanup", {
         request.headers.get("x-cleanup-token");
 
       if (!expectedToken) {
+        context.error("COUNTMEIN_CLEANUP_TOKEN is missing in Azure production settings");
         return jsonResponse(503, {
           error: "Cleanup is not configured"
         });
